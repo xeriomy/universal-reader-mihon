@@ -115,7 +115,9 @@ class ChapterLoader(
             source is LocalNovelSource -> {
                 // A PDF stored in the local novels directory is still a page-based
                 // document: render it instead of trying to read it as novel text.
-                val pdfFormat = runCatching { source.getFormat(chapter.chapter) }.getOrNull()
+                val pdfFormat = runCatching<Format> {
+                    (source as LocalNovelSource).getFormat(chapter.chapter)
+                }.getOrNull()
                 if (pdfFormat is Format.Pdf) {
                     PdfPageLoader.from(context, pdfFormat.file)
                 } else {
