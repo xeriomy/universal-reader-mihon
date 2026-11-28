@@ -20,6 +20,7 @@ dependencies {
 
     implementation(projects.core.archive)
     implementation(projects.core.common)
+    implementation(projects.core.pdf)
     implementation(projects.coreMetadata)
     implementation(projects.domain)
 

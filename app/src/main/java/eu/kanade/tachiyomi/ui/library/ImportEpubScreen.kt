@@ -85,6 +85,7 @@ import eu.kanade.presentation.util.Screen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mihon.core.pdf.PdfFormats
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.i18n.MR
@@ -98,15 +99,40 @@ import java.util.UUID
 private const val TOC_PREVIEW_SECTION_SIZE = 3
 private const val TOC_PREVIEW_ALL_THRESHOLD = TOC_PREVIEW_SECTION_SIZE * 3
 
+private fun isPdfDocument(fileName: String): Boolean = PdfFormats.isPdf(fileName)
+
+/** Best-effort display name, falling back to the URI's last segment. */
+private fun documentFileName(context: Context, uri: Uri): String? {
+    val queried = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+        if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
+    }
+    return queried ?: uri.lastPathSegment
+}
+
+/** PDFs have no EPUB metadata or table of contents, so only the file name is used. */
+private fun pdfFileInfo(context: Context, uri: Uri): EpubFileInfo? {
+    val fileName = documentFileName(context, uri) ?: return null
+    if (!isPdfDocument(fileName)) return null
+    return EpubFileInfo(
+        uri = uri,
+        fileName = fileName,
+        title = fileName.substringBeforeLast('.', fileName).ifBlank { "Imported PDF" },
+        author = null,
+        description = null,
+    )
+}
+
 /**
- * EPUB import screen.
+ * EPUB / PDF import screen.
  *
  * Accepts an optional list of pre-supplied URIs (as strings, so the Screen
  * stays Serializable across process death) — used when the OS hands the app
- * one or more `.epub` files via `ACTION_VIEW` / `ACTION_SEND` /
+ * one or more `.epub` or `.pdf` files via `ACTION_VIEW` / `ACTION_SEND` /
  * `ACTION_SEND_MULTIPLE`. When non-empty, the listed files are parsed
  * automatically on first composition; the user can still add more via the
- * file picker.
+ * file picker. PDFs are imported as page-based local manga without any
+ * assumption of a text layer.
  */
 class ImportEpubScreen(
     private val initialUriStrings: List<String> = emptyList(),
@@ -123,6 +149,7 @@ class ImportEpubScreen(
         val snackbarHostState = remember { SnackbarHostState() }
         val getCategories = remember { Injekt.get<GetCategories>() }
         val importEpub = remember { ImportEpub() }
+        val importPdf = remember { ImportPdf() }
         val parseEpubPreview = remember { ParseEpubPreview() }
 
         val volumeGroups = remember { mutableStateListOf<VolumeGroupState>() }
@@ -174,9 +201,15 @@ class ImportEpubScreen(
             importResult = null
             successfullyImportedUris = emptyList()
 
-            val parsed = withContext(Dispatchers.IO) {
-                parseEpubPreview.parseSelected(context, uris)
+            // Parse EPUBs for metadata/TOC; PDFs carry none, so they only need
+            // their display name. Keep the original ordering by URI.
+            val (pdfUris, epubUris) = uris.partition { uri ->
+                documentFileName(context, uri)?.let(::isPdfDocument) == true
             }
+            val parsed = withContext(Dispatchers.IO) {
+                parseEpubPreview.parseSelected(context, epubUris)
+            }
+            val pdfFiles = pdfUris.mapNotNull { pdfFileInfo(context, it) }
 
             isParsing = false
 
@@ -200,7 +233,7 @@ class ImportEpubScreen(
             val existingFiles = volumeGroups.flatMap { group ->
                 group.volumes.map { volume -> volume.file }
             }
-            val allFiles = (existingFiles + parsedFiles)
+            val allFiles = (existingFiles + pdfFiles + parsedFiles)
                 .distinctBy { file -> "${file.uri}|${file.fileName}" }
 
             volumeGroups.clear()
@@ -209,10 +242,10 @@ class ImportEpubScreen(
 
             if (allFiles.isNotEmpty()) {
                 snackbarHostState.showSnackbar(
-                    "Loaded ${allFiles.size} EPUB file(s) into ${volumeGroups.size} novel group(s)",
+                    "Loaded ${allFiles.size} document(s) into ${volumeGroups.size} group(s)",
                 )
             } else if (parsed.errors.isEmpty()) {
-                snackbarHostState.showSnackbar("No valid EPUB files were parsed")
+                snackbarHostState.showSnackbar("No valid EPUB or PDF files were parsed")
             }
         }
 
@@ -333,7 +366,7 @@ class ImportEpubScreen(
         Scaffold(
             topBar = { scrollBehavior ->
                 AppBar(
-                    title = stringResource(TDMR.strings.epub_import_title),
+                    title = stringResource(TDMR.strings.document_import_title),
                     navigateUp = if (canNavigateBack) {
                         { navigator.pop() }
                     } else {
@@ -356,7 +389,7 @@ class ImportEpubScreen(
                                             expandedTocByVolume.clear()
                                             scope.launch {
                                                 snackbarHostState.showSnackbar(
-                                                    "Auto-organized groups and volume titles from EPUB metadata",
+                                                    "Auto-organized groups and volume titles from file metadata",
                                                 )
                                             }
                                         },
@@ -387,7 +420,7 @@ class ImportEpubScreen(
                     if (showDeleteImportedConfirm) {
                         AlertDialog(
                             onDismissRequest = { showDeleteImportedConfirm = false },
-                            title = { Text("Delete imported EPUB files?") },
+                            title = { Text("Delete imported files?") },
                             text = {
                                 @Suppress("ktlint:standard:max-line-length")
                                 Text(
@@ -414,12 +447,12 @@ class ImportEpubScreen(
                                             when {
                                                 deletedCount == 0 -> {
                                                     snackbarHostState.showSnackbar(
-                                                        "No imported EPUB files were deleted",
+                                                        "No imported files were deleted",
                                                     )
                                                 }
                                                 failedCount == 0 -> {
                                                     snackbarHostState.showSnackbar(
-                                                        "Deleted $deletedCount imported EPUB file(s)",
+                                                        "Deleted $deletedCount imported file(s)",
                                                     )
                                                 }
                                                 else -> {
@@ -466,7 +499,10 @@ class ImportEpubScreen(
                         onCategoryMenuExpandedChange = { categoryMenuExpanded = it },
                         onCategorySelected = { selectedCategoryId = it },
                         onPickFiles = {
-                            filePickerLauncher.launch(arrayOf("application/epub+zip"))
+                            filePickerLauncher.launch(arrayOf("application/epub+zip", "application/pdf"))
+                        },
+                        hasPdf = volumeGroups.any { group ->
+                            group.volumes.any { isPdfDocument(it.file.fileName) }
                         },
                         onMoveGroupUp = { groupId -> moveGroup(groupId, -1) },
                         onMoveGroupDown = { groupId -> moveGroup(groupId, 1) },
@@ -493,7 +529,7 @@ class ImportEpubScreen(
                             scope.launch {
                                 val groupsToImport = volumeGroups.filter { it.volumes.isNotEmpty() }
                                 if (groupsToImport.isEmpty()) {
-                                    snackbarHostState.showSnackbar("Select at least one EPUB file")
+                                    snackbarHostState.showSnackbar("Select at least one EPUB or PDF file")
                                     return@launch
                                 }
 
@@ -514,56 +550,88 @@ class ImportEpubScreen(
                                 )
 
                                 groupsToImport.forEach { group ->
-                                    val importFiles = group.volumes.map { volume ->
-                                        ImportEpub.ImportFile(
-                                            uri = volume.file.uri,
-                                            fileName = volume.file.fileName,
-                                            title = volume.title.ifBlank { suggestedVolumeTitle(volume.file) },
-                                            author = volume.file.author,
-                                            description = volume.file.description,
-                                            coverUri = volume.file.coverUri,
-                                            genres = volume.file.genres,
-                                        )
-                                    }
+                                    val epubFiles = group.volumes
+                                        .filterNot { isPdfDocument(it.file.fileName) }
+                                        .map { volume ->
+                                            ImportEpub.ImportFile(
+                                                uri = volume.file.uri,
+                                                fileName = volume.file.fileName,
+                                                title = volume.title.ifBlank { suggestedVolumeTitle(volume.file) },
+                                                author = volume.file.author,
+                                                description = volume.file.description,
+                                                coverUri = volume.file.coverUri,
+                                                genres = volume.file.genres,
+                                            )
+                                        }
+                                    val pdfFiles = group.volumes
+                                        .filter { isPdfDocument(it.file.fileName) }
+                                        .map { volume ->
+                                            ImportPdf.ImportFile(
+                                                uri = volume.file.uri,
+                                                fileName = volume.file.fileName,
+                                                title = volume.title.ifBlank { suggestedVolumeTitle(volume.file) },
+                                            )
+                                        }
 
-                                    val combineAsOne = importFiles.size > 1
+                                    val combineAsOne = group.volumes.size > 1
                                     val groupTitle = group.title.trim().ifBlank {
                                         suggestedGroupTitle(group.volumes.map { it.file })
                                     }
-                                    val groupUnits = if (combineAsOne) 1 else importFiles.size
+                                    val groupUnits = if (combineAsOne) 1 else group.volumes.size
+
+                                    fun reportProgress(current: Int, fileName: String) {
+                                        val normalizedCurrent = if (combineAsOne) {
+                                            1
+                                        } else {
+                                            current.coerceAtLeast(1)
+                                        }
+
+                                        importProgress = ImportProgress(
+                                            current = (completedUnits + normalizedCurrent).coerceAtMost(totalUnits),
+                                            total = totalUnits,
+                                            currentFileName = fileName.ifBlank { groupTitle },
+                                            isRunning = true,
+                                        )
+                                    }
 
                                     try {
-                                        val result = importEpub.execute(
-                                            context = context,
-                                            files = importFiles,
-                                            customTitle = groupTitle.ifBlank { null },
-                                            combineAsOne = combineAsOne,
-                                            autoAddToLibrary = autoAddToLibrary,
-                                            categoryId = if (autoAddToLibrary) selectedCategoryId else null,
-                                            forceUniqueFolderName = true,
-                                            onProgress = { current, _, fileName ->
-                                                val normalizedCurrent = if (combineAsOne) {
-                                                    1
-                                                } else {
-                                                    current.coerceAtLeast(1)
-                                                }
+                                        if (epubFiles.isNotEmpty()) {
+                                            val result = importEpub.execute(
+                                                context = context,
+                                                files = epubFiles,
+                                                customTitle = groupTitle.ifBlank { null },
+                                                combineAsOne = combineAsOne,
+                                                autoAddToLibrary = autoAddToLibrary,
+                                                categoryId = if (autoAddToLibrary) selectedCategoryId else null,
+                                                forceUniqueFolderName = true,
+                                                onProgress = { current, _, fileName ->
+                                                    reportProgress(current, fileName)
+                                                },
+                                            )
+                                            successCount += result.successCount
+                                            errors += result.errors
+                                            importedUris += result.importedUris
+                                        }
 
-                                                importProgress = ImportProgress(
-                                                    current = (completedUnits + normalizedCurrent).coerceAtMost(
-                                                        totalUnits,
-                                                    ),
-                                                    total = totalUnits,
-                                                    currentFileName = fileName.ifBlank { groupTitle },
-                                                    isRunning = true,
-                                                )
-                                            },
-                                        )
-
-                                        successCount += result.successCount
-                                        errors += result.errors
-                                        importedUris += result.importedUris
+                                        if (pdfFiles.isNotEmpty()) {
+                                            val result = importPdf.execute(
+                                                context = context,
+                                                files = pdfFiles,
+                                                customTitle = groupTitle.ifBlank { null },
+                                                combineAsOne = combineAsOne,
+                                                autoAddToLibrary = autoAddToLibrary,
+                                                categoryId = if (autoAddToLibrary) selectedCategoryId else null,
+                                                forceUniqueFolderName = true,
+                                                onProgress = { current, _, fileName ->
+                                                    reportProgress(current, fileName)
+                                                },
+                                            )
+                                            successCount += result.successCount
+                                            errors += result.errors
+                                            importedUris += result.importedUris
+                                        }
                                     } catch (e: Exception) {
-                                        errors += "${groupTitle.ifBlank { "Novel" }}: ${e.message.orEmpty()}"
+                                        errors += "${groupTitle.ifBlank { "Document" }}: ${e.message.orEmpty()}"
                                     }
 
                                     completedUnits += groupUnits
@@ -597,6 +665,7 @@ private fun ImportSelectionContent(
     volumeGroups: List<VolumeGroupState>,
     expandedTocByVolume: Map<String, Boolean>,
     isParsing: Boolean,
+    hasPdf: Boolean,
     autoAddToLibrary: Boolean,
     onToggleAutoAddToLibrary: () -> Unit,
     categories: List<Category>,
@@ -630,7 +699,7 @@ private fun ImportSelectionContent(
             ) {
                 Icon(Icons.Outlined.FileOpen, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(TDMR.strings.epub_select_files))
+                Text(stringResource(TDMR.strings.document_select_files))
             }
         }
 
@@ -640,7 +709,7 @@ private fun ImportSelectionContent(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Parsing EPUB files...")
+                    Text(stringResource(TDMR.strings.document_parsing_progress))
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -735,6 +804,16 @@ private fun ImportSelectionContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            if (hasPdf) {
+                item {
+                    Text(
+                        text = stringResource(TDMR.strings.pdf_import_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 

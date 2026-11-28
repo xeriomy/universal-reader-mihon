@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
+import android.net.Uri
 import com.hippo.unifile.UniFile
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.getComicInfo
@@ -49,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
 import mihon.core.archive.ZipWriter
+import mihon.core.pdf.PdfFormats
 import nl.adaptivity.xmlutil.serialization.XML
 import okhttp3.Response
 import tachiyomi.core.common.i18n.stringResource
@@ -682,6 +684,14 @@ class Downloader(
         }
         logcat { debugMsg }
 
+        // A page may point at an existing PDF (for example a locally supplied
+        // document). Keep it as a .pdf file: decoding it as an image page would
+        // mislabel the document and lose its page structure.
+        if (isPdfPage(page)) {
+            copyPdfPage(page, download, tmpDir)
+            return
+        }
+
         // If the page has text, save it as a text file
         if (page.text == null && download.source.isNovelSource()) {
             logcat { "  -> Fetching novel page text for page ${page.number}" }
@@ -776,6 +786,43 @@ class Downloader(
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             // Mark this page as error and allow to download the remaining
+            page.progress = 0
+            page.status = Page.State.Error(e)
+            notifier.onError(e.message, download.chapterName, download.mangaTitle, download.mangaId)
+        }
+    }
+
+    /**
+     * Returns true when any of the page's source locations names a PDF file.
+     */
+    private fun isPdfPage(page: Page): Boolean {
+        return listOfNotNull(
+            page.uri?.lastPathSegment,
+            page.url.substringAfterLast('/', "").substringBefore('#'),
+            page.imageUrl?.substringAfterLast('/', "")?.substringBefore('#'),
+        ).any { PdfFormats.isPdf(it) }
+    }
+
+    /**
+     * Persists a PDF page as a .pdf file instead of treating it as a page image.
+     */
+    private fun copyPdfPage(page: Page, download: Download, tmpDir: UniFile) {
+        val digitCount = (download.pages?.size ?: 0).toString().length.coerceAtLeast(3)
+        val filename = "%0${digitCount}d.pdf".format(Locale.ENGLISH, page.number)
+        try {
+            val input = page.uri?.let { context.contentResolver.openInputStream(it) }
+                ?: page.imageUrl
+                    ?.takeUnless { it.startsWith("http", ignoreCase = true) }
+                    ?.let { runCatching { context.contentResolver.openInputStream(Uri.parse(it)) }.getOrNull() }
+                ?: error("Failed to read PDF page: ${page.url}")
+
+            val file = tmpDir.createFile(filename) ?: error("Failed to create file: $filename")
+            input.use { source -> file.openOutputStream().use { target -> source.copyTo(target) } }
+            page.uri = file.uri
+            page.progress = 100
+            page.status = Page.State.Ready
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             page.progress = 0
             page.status = Page.State.Error(e)
             notifier.onError(e.message, download.chapterName, download.mangaTitle, download.mangaId)

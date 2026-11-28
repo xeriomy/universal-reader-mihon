@@ -1,6 +1,7 @@
 package tachiyomi.source.local.io
 
 import com.hippo.unifile.UniFile
+import mihon.core.pdf.PdfFormats
 import tachiyomi.core.common.storage.extension
 import tachiyomi.source.local.io.Archive.isSupported as isArchiveSupported
 
@@ -8,6 +9,7 @@ sealed interface Format {
     data class Directory(val file: UniFile) : Format
     data class Archive(val file: UniFile) : Format
     data class Epub(val file: UniFile) : Format
+    data class Pdf(val file: UniFile) : Format
     data class Text(val file: UniFile) : Format
     data class Html(val file: UniFile) : Format
 
@@ -19,6 +21,7 @@ sealed interface Format {
 
         fun valueOf(file: UniFile) = when {
             file.isDirectory -> Directory(file)
+            PdfFormats.isPdf(file.name.orEmpty()) -> Pdf(file)
             file.extension.equals("epub", true) -> Epub(file)
             TEXT_EXTENSIONS.any { file.extension.equals(it, true) } -> Text(file)
             HTML_EXTENSIONS.any { file.extension.equals(it, true) } -> Html(file)

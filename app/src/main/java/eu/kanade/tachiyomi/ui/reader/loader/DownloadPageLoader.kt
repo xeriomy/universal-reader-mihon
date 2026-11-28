@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import mihon.core.archive.archiveReader
 import mihon.core.archive.rewriteResolvedAssetRefs
+import mihon.core.pdf.PdfFormats
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import uy.kohesive.injekt.injectLazy
@@ -30,6 +31,7 @@ internal class DownloadPageLoader(
     private val context: Application by injectLazy()
 
     private var archivePageLoader: ArchivePageLoader? = null
+    private var pdfPageLoader: PdfPageLoader? = null
 
     override var isLocal: Boolean = true
 
@@ -48,6 +50,19 @@ internal class DownloadPageLoader(
             "DownloadPageLoader.getPages: chapterPath=$chapterPath, exists=${chapterPath?.exists()}, isFile=${chapterPath?.isFile}"
         }
 
+        // A chapter saved as a PDF file is a page-based document, not a set of
+        // downloaded image pages.
+        val pdfFile = when {
+            chapterPath?.isFile == true && PdfFormats.isPdf(chapterPath.name.orEmpty()) -> chapterPath
+            else -> chapterPath?.listFiles()?.firstOrNull {
+                it.isFile && PdfFormats.isPdf(it.name.orEmpty())
+            }
+        }
+        if (pdfFile != null) {
+            val loader = PdfPageLoader.from(context, pdfFile).also { pdfPageLoader = it }
+            return loader.getPages()
+        }
+
         return if (chapterPath?.isFile == true) {
             logcat { "DownloadPageLoader.getPages: Loading from archive" }
             getPagesFromArchive(chapterPath)
@@ -60,6 +75,7 @@ internal class DownloadPageLoader(
     override fun recycle() {
         super.recycle()
         archivePageLoader?.recycle()
+        pdfPageLoader?.recycle()
     }
 
     private suspend fun getPagesFromArchive(file: UniFile): List<ReaderPage> {
@@ -126,6 +142,7 @@ internal class DownloadPageLoader(
 
     override suspend fun loadPage(page: ReaderPage) {
         archivePageLoader?.loadPage(page)
+        pdfPageLoader?.loadPage(page)
     }
 
     private fun String.isHtmlContentPath(): Boolean {

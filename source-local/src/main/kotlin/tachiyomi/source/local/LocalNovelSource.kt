@@ -18,6 +18,7 @@ import logcat.LogPriority
 import mihon.core.archive.EpubReader
 import mihon.core.archive.archiveReader
 import mihon.core.archive.epubReader
+import mihon.core.pdf.PdfFormats
 import nl.adaptivity.xmlutil.core.AndroidXmlReader
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.core.common.i18n.stringResource
@@ -38,6 +39,8 @@ import tachiyomi.source.local.image.LocalNovelCoverManager
 import tachiyomi.source.local.io.Archive
 import tachiyomi.source.local.io.Format
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
+import tachiyomi.source.local.io.renderPdfCoverStream
+import tachiyomi.source.local.io.usePdfDocument
 import tachiyomi.source.local.metadata.fillMetadata
 import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayInputStream
@@ -201,6 +204,11 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                         manga.title = chapter.name
                     }
                 }
+            } else if (PdfFormats.isPdf(novelEntry.name.orEmpty())) {
+                // PDFs carry no title metadata; the file name is the only label.
+                if (manga.title.isBlank()) {
+                    manga.title = novelEntry.nameWithoutExtension.orEmpty()
+                }
             }
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "Error setting novel details from local metadata for ${manga.title}" }
@@ -329,13 +337,39 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                 .firstOrNull { it.extension.equals("epub", true) }
             novelEntry.extension.equals("epub", true) -> novelEntry
             else -> null
-        } ?: return@withIOContext null
+        }
+        val pdfFile = if (epubFile == null) {
+            when {
+                novelEntry.isDirectory -> fileSystem.getFilesInNovelDirectory(manga.url)
+                    .firstOrNull { PdfFormats.isPdf(it.name.orEmpty()) }
+                PdfFormats.isPdf(novelEntry.name.orEmpty()) -> novelEntry
+                else -> null
+            }
+        } else {
+            null
+        }
 
-        if (!extractCoverFromEpub(epubFile, manga, force = true)) {
+        val refreshed = when {
+            epubFile != null -> extractCoverFromEpub(epubFile, manga, force = true)
+            pdfFile != null -> extractCoverFromPdf(pdfFile, manga)
+            else -> return@withIOContext null
+        }
+        if (!refreshed) {
             return@withIOContext null
         }
 
         coverManager.find(manga.url)?.uri?.toString()
+    }
+
+    private fun extractCoverFromPdf(chapterFile: UniFile, manga: SManga): Boolean {
+        return try {
+            chapterFile.usePdfDocument(context) { document ->
+                renderPdfCoverStream(document)?.let { coverManager.update(manga, it) } != null
+            } == true
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Error rendering cover from ${chapterFile.name}" }
+            false
+        }
     }
 
     private fun createSimpleChapter(manga: SManga, chapterFile: UniFile): SChapter {
@@ -466,6 +500,11 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
                         }
                     }
                 }
+                PdfFormats.isPdf(chapterFile.name.orEmpty()) -> {
+                    // PDFs are rendered as page images by PdfPageLoader. They intentionally
+                    // have no text layer to fetch, reflow or search.
+                    throw Exception(context.stringResource(MR.strings.pdf_no_text_error))
+                }
                 isTextFile(chapterFile) -> {
                     // Direct text file
                     val raw = chapterFile.openInputStream().bufferedReader().readText()
@@ -562,6 +601,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             "md", "markdown", // Markdown
             "html", "htm", "xhtml", // HTML
             "epub", // EPUB
+            "pdf", // PDF (rendered as page images)
             "zip", "cbz", // ZIP archives
             "rar", "cbr", // RAR archives
         )

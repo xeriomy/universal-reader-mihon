@@ -12,7 +12,7 @@ Discover and read novels and more – easier than ever on your Android device.
 [![Discord server](https://img.shields.io/discord/1475219284551536653.svg?label=&labelColor=6A7EC2&color=7389D8&logo=discord&logoColor=FFFFFF)](https://discord.gg/RycBkEgrPE)
 [![GitHub downloads](https://img.shields.io/github/downloads/tsundoku-otaku/tsundoku/total?label=downloads&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://tsundoku-otaku.github.io/download)
 
-[![CI](https://img.shields.io/github/actions/workflow/status/tsundoku-otaku/tsundoku/build.yml?labelColor=27303D)](https://github.com/tsundoku-otaku/tsundoku/actions/workflows/build_push.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/tsundoku-otaku/tsundoku/build.yml?labelColor=27303D)](https://github.com/tsundoku-otaku/tsundoku/actions/workflows/build.yml)
 [![License: Apache-2.0](https://img.shields.io/github/license/tsundoku-otaku/tsundoku?labelColor=27303D&color=0877d2)](/LICENSE)
 [![Translation status](https://img.shields.io/weblate/progress/tsundoku?labelColor=27303D&color=946300)](https://hosted.weblate.org/engage/tsundoku/)
 
@@ -46,6 +46,21 @@ Upstream Weblate:
 * Plus much more...
 
 </div>
+
+## Format support
+
+| Content | Status | Notes |
+| --- | --- | --- |
+| Novels: EPUB, TXT, HTML, Markdown | Supported | Local `.epub`, `.txt`, `.md`/`.markdown`, `.html`/`.htm`/`.xhtml` files. |
+| Comics: CBZ / ZIP | Supported | Local archives and plain image folders. |
+| Comics: CBR / CB7 | Supported | Read via the bundled `libarchive`. Password-protected/encrypted archives are **not** supported. |
+| Image folders | Supported | A chapter may be a directory of images. |
+| Webtoons | Supported | Dedicated vertical webtoon reading mode. |
+| Text-to-speech | Supported | Android synthesized speech for novel text; it is **not** audio-file playback. |
+| PDF | Page images only | Pages are rendered as bitmaps; there is no text selection, search, or reflow. |
+| OPDS catalogs | Not implemented | — |
+| Audiobook file playback | Not implemented | — |
+| Cloud-sync accounts | Not implemented | Backups can be created and exported manually, but there is no account-based cloud sync. |
 
 ## Contributing
 

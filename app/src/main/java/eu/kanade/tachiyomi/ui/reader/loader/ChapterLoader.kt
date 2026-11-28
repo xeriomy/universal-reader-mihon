@@ -106,12 +106,22 @@ class ChapterLoader(
                     is Format.Directory -> DirectoryPageLoader(format.file)
                     is Format.Archive -> ArchivePageLoader(format.file.archiveReader(context))
                     is Format.Epub -> EpubPageLoader(format.file.epubReader(context))
+                    is Format.Pdf -> PdfPageLoader.from(context, format.file)
                     is Format.Text, is Format.Html -> error(
                         context.stringResource(MR.strings.loader_not_implemented_error),
                     )
                 }
             }
-            source is LocalNovelSource -> LocalNovelPageLoader(chapter, source)
+            source is LocalNovelSource -> {
+                // A PDF stored in the local novels directory is still a page-based
+                // document: render it instead of trying to read it as novel text.
+                val pdfFormat = runCatching { source.getFormat(chapter.chapter) }.getOrNull()
+                if (pdfFormat is Format.Pdf) {
+                    PdfPageLoader.from(context, pdfFormat.file)
+                } else {
+                    LocalNovelPageLoader(chapter, source)
+                }
+            }
             // HttpSource novels (extensions + CustomNovelSource) return a no-fetch page list whose
             // URL their own fetchPageText consumes, so HttpPageLoader loads them (manga too).
             source is HttpSource -> HttpPageLoader(chapter, source)

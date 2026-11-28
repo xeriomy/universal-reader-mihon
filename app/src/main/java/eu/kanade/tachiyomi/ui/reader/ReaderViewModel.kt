@@ -89,6 +89,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.archive.archiveReader
+import mihon.core.pdf.PdfFormats
 import tachiyomi.core.common.preference.toggle
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
@@ -1048,7 +1049,9 @@ class ReaderViewModel @JvmOverloads constructor(
             // For novel chapters each chapter has exactly 1 page (the full text).
             // Marking complete via page-index would always fire on selection.
             // Novel completion is handled by saveNovelProgress (marks at >=95%).
-            val isNovelChapter = manga?.isNovel == true && (readerChapter.pages?.size ?: 0) <= 1
+            val isNovelChapter = manga?.isNovel == true &&
+                !isPdfChapter(readerChapter) &&
+                (readerChapter.pages?.size ?: 0) <= 1
             val isComplete = !isNovelChapter && readerChapter.pages?.lastIndex == pageIndex
             if (isComplete) {
                 readerChapter.chapter.read = true
@@ -1372,13 +1375,52 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     /**
+     * Returns true when [chapter] is a PDF document, which is rendered to page
+     * images by PdfPageLoader rather than to novel text.
+     */
+    private fun isPdfChapter(chapter: ReaderChapter?): Boolean {
+        val dbChapter = chapter?.chapter ?: return false
+        return PdfFormats.isPdf(dbChapter.name) ||
+            PdfFormats.isPdf(dbChapter.url.substringBefore('#').substringAfterLast('/'))
+    }
+
+    /** Resolves a pager mode for PDF chapters, never the text viewer. */
+    private fun pagerReadingMode(resolveDefault: Boolean): Int {
+        val default = readerPreferences.defaultReadingMode.get()
+        val stored = manga?.readingMode?.toInt()
+        val mode = if (resolveDefault && (stored == null || stored == ReadingMode.DEFAULT.flagValue)) {
+            default
+        } else {
+            stored ?: default
+        }
+        return when (mode) {
+            ReadingMode.DEFAULT.flagValue, ReadingMode.NOVEL.flagValue -> ReadingMode.LEFT_TO_RIGHT.flagValue
+            else -> mode
+        }
+    }
+
+    /**
      * Returns the viewer position used by this manga or the default one.
-     * For novel sources, always returns NOVEL mode.
+     * Novel sources normally use NOVEL mode, except when the current chapter is
+     * a PDF (rendered as page images) or, before chapters load, when an explicit
+     * pager mode is already stored for the manga.
      */
     fun getMangaReadingMode(resolveDefault: Boolean = true): Int {
-        // For novel sources, always use novel reader
+        val currentChapter = state.value.viewerChapters?.currChapter
+        if (isPdfChapter(currentChapter)) {
+            return pagerReadingMode(resolveDefault)
+        }
+
         val source = manga?.source?.let { sourceManager.getOrStub(it) }
         if (source?.isNovelSource() == true) {
+            // Before chapters load a PDF can't be detected from the chapter; keep
+            // an explicitly stored pager mode instead of forcing the text viewer.
+            if (currentChapter == null) {
+                val stored = manga?.readingMode?.toInt()
+                if (stored != null && stored != ReadingMode.DEFAULT.flagValue && stored != ReadingMode.NOVEL.flagValue) {
+                    return stored
+                }
+            }
             return ReadingMode.NOVEL.flagValue
         }
 

@@ -366,6 +366,12 @@
     <string name="epub_filename">Filename</string>
     <string name="epub_export_note">Note: Downloaded chapters will be included. Chapters not yet downloaded will be fetched from the source.</string>
     <string name="epub_import_title">Import EPUB</string>
+    <!-- PDF / mixed document import -->
+    <string name="pdf_import_title">Import PDF</string>
+    <string name="document_import_title">Import EPUB / PDF</string>
+    <string name="document_select_files">Select EPUB or PDF files</string>
+    <string name="document_parsing_progress">Parsing files…</string>
+    <string name="pdf_import_note">PDF files are imported as page images (no text selection, reflow or search).</string>
     <string name="epub_select_files">Select EPUB files</string>
     <string name="epub_selected_files">Selected files:</string>
     <string name="epub_novel_title">Novel title</string>

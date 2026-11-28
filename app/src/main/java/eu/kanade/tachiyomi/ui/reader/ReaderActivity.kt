@@ -352,7 +352,20 @@ class ReaderActivity : BaseActivity() {
             .map { it.viewerChapters }
             .distinctUntilChanged()
             .filterNotNull()
-            .onEach(::setChapters)
+            .onEach { chapters ->
+                // A PDF in a novel source is only identifiable once chapters load.
+                // Rebuild if the viewer chosen before that (from the stored mode)
+                // doesn't match the mode now resolved from the current chapter.
+                val currentViewer = viewModel.state.value.viewer
+                val isTextViewer = currentViewer is NovelViewer || currentViewer is NovelWebViewViewer
+                val wantsTextViewer =
+                    ReadingMode.fromPreference(viewModel.getMangaReadingMode()) == ReadingMode.NOVEL
+                if (isTextViewer != wantsTextViewer) {
+                    loadingIndicator?.let { binding.readerContainer.removeView(it) }
+                    updateViewer()
+                }
+                setChapters(chapters)
+            }
             .launchIn(lifecycleScope)
 
         viewModel.eventFlow

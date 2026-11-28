@@ -196,6 +196,64 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- PDF files opened/shared from other apps (main activity's filters are EPUB-only) -->
+        <activity
+            android:name=".ui.library.PdfImportActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Tachiyomi">
+            <!-- Open PDF files via file manager / "Open with…" -->
+            <intent-filter android:label="@string/pdf_import_title">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+
+            <!-- Fallback for file managers that report octet-stream / no mime -->
+            <intent-filter android:label="@string/pdf_import_title">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.pdf" />
+                <data android:pathPattern=".*\\..*\\.pdf" />
+                <data android:pathPattern=".*\\..*\\..*\\.pdf" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.pdf" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.pdf" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.pdf" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.pdf" />
+            </intent-filter>
+
+            <!-- Share-target: a single PDF sent via the system share sheet -->
+            <intent-filter android:label="@string/pdf_import_title">
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+
+            <!-- Share-target: multiple PDFs sent via the system share sheet -->
+            <intent-filter android:label="@string/pdf_import_title">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".crash.CrashActivity"
             android:exported="false"

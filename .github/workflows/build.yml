@@ -108,7 +108,12 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: signed-apks-${{ github.sha }}
-          path: app/build/outputs/apk/release/*.apk
+          path: |
+            tsundoku-r${{ env.COMMIT_COUNT }}.apk
+            tsundoku-arm64-v8a-r${{ env.COMMIT_COUNT }}.apk
+            tsundoku-armeabi-v7a-r${{ env.COMMIT_COUNT }}.apk
+            tsundoku-x86-r${{ env.COMMIT_COUNT }}.apk
+            tsundoku-x86_64-r${{ env.COMMIT_COUNT }}.apk
 
 
       - name: Create release
